@@ -1,4 +1,3 @@
-import React from 'react';
 import { ShoppingCart, Home, Package, User, LogOut } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useCart } from '../contexts/CartContext';

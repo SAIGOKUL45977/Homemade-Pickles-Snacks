@@ -51,15 +51,19 @@ def get_delivery_slots():
 
 @app.route("/create-order", methods=["POST"])
 def create_order():
-
-    data = request.json
-
+    data = request.json or {}
     items = data.get("items", [])
     processed_items = []
 
     for item in items:
+        raw_product_id = item.get("product", {}).get("id")
 
-        product = next((p for p in products if p["id"] == item["product"]["id"]), None)
+        try:
+            product_id = int(raw_product_id)
+        except (TypeError, ValueError):
+            product_id = None
+
+        product = next((product for product in products if product["id"] == product_id), None)
 
         if product:
             processed_items.append({
@@ -69,8 +73,10 @@ def create_order():
                 "quantity": item["quantity"]
             })
 
-    total = sum(i["price"] * i["quantity"] for i in processed_items)
+    if not processed_items:
+        return jsonify({"message": "No valid items were provided"}), 400
 
+    total = sum(item["price"] * item["quantity"] for item in processed_items)
     order_number = f"ORD-{int(datetime.datetime.now().timestamp())}"
 
     order = {
@@ -94,28 +100,41 @@ def create_order():
 def get_orders():
     return jsonify(orders)
 
+
 @app.route("/add-product", methods=["POST"])
 def add_product():
-    data = request.json
+    data = request.json or {}
 
-    name = data["name"]
-    description = data["description"]
-    price = data["price"]
-    category = data["category"]
-    image_url = data["image_url"]
-    stock_quantity = data["stock_quantity"]
+    required_fields = ["name", "description", "price", "category", "image_url", "stock_quantity"]
+    missing_fields = [field for field in required_fields if not data.get(field)]
 
-    conn = get_db_connection()
-    cursor = conn.cursor()
+    if missing_fields:
+        return jsonify({
+            "message": f"Missing required fields: {', '.join(missing_fields)}"
+        }), 400
 
-    cursor.execute("""
-        INSERT INTO products (name, description, price, category, image_url, stock_quantity)
-        VALUES (%s, %s, %s, %s, %s, %s)
-    """, (name, description, price, category, image_url, stock_quantity))
+    try:
+        new_product = {
+            "id": max((product["id"] for product in products), default=0) + 1,
+            "name": data["name"],
+            "description": data["description"],
+            "price": float(data["price"]),
+            "category": data["category"],
+            "image_url": data["image_url"],
+            "stock_quantity": int(data["stock_quantity"])
+        }
+    except (TypeError, ValueError):
+        return jsonify({
+            "message": "Price must be a number and stock quantity must be an integer"
+        }), 400
 
-    conn.commit()
+    products.append(new_product)
 
-    return {"message": "Product added"}
+    return jsonify({
+        "message": "Product added",
+        "product": new_product
+    }), 201
+
 
 if __name__ == "__main__":
     app.run(debug=True)

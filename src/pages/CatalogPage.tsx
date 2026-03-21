@@ -1,8 +1,11 @@
-import  { useEffect, useState } from "react";
-import { useCart } from "../contexts/CartContext";
+﻿import { useEffect, useState } from "react";
 import { ShoppingCart, Filter } from "lucide-react";
+import { useCart } from "../contexts/CartContext";
+import type { Product } from "../lib/models";
 
-type Product = {
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:5000";
+
+type ApiProduct = {
   id: number;
   name: string;
   description: string;
@@ -13,10 +16,11 @@ type Product = {
 };
 
 export function CatalogPage() {
-  const [products, setProducts] = useState<Product[]>([]);
+  const [products, setProducts] = useState<ApiProduct[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("all");
-  const [quantities, setQuantities] = useState<{ [key: number]: number }>({});
+  const [quantities, setQuantities] = useState<Record<number, number>>({});
 
   const { addToCart } = useCart();
 
@@ -26,13 +30,18 @@ export function CatalogPage() {
 
   async function fetchProducts() {
     try {
-      const response = await fetch("http://127.0.0.1:5000/products");
-      const data = await response.json();
+      const response = await fetch(`${API_BASE_URL}/products`);
+      if (!response.ok) {
+        throw new Error("Unable to load products");
+      }
 
+      const data = (await response.json()) as ApiProduct[];
       setProducts(data);
-      setLoading(false);
-    } catch (error) {
-      console.error("Error fetching products:", error);
+      setError("");
+    } catch (fetchError) {
+      console.error("Error fetching products:", fetchError);
+      setError("We couldn't load products right now. Please try again.");
+    } finally {
       setLoading(false);
     }
   }
@@ -42,12 +51,24 @@ export function CatalogPage() {
   const filtered =
     selectedCategory === "all"
       ? products
-      : products.filter((p) => p.category === selectedCategory);
+      : products.filter((product) => product.category === selectedCategory);
 
-  const handleAddToCart = (product: Product) => {
+  const handleAddToCart = (product: ApiProduct) => {
     const qty = quantities[product.id] || 1;
 
-    addToCart(product as any, qty);
+    const cartProduct: Product = {
+      id: String(product.id),
+      name: product.name,
+      description: product.description,
+      category: product.category,
+      price: product.price,
+      image_url: product.image_url,
+      in_stock: product.stock_quantity > 0,
+      stock_quantity: product.stock_quantity,
+      created_at: "",
+    };
+
+    addToCart(cartProduct, qty);
 
     setQuantities((prev) => ({
       ...prev,
@@ -70,9 +91,7 @@ export function CatalogPage() {
           <h1 className="text-4xl font-bold text-slate-900 mb-2">
             Our Products Collections
           </h1>
-          <p className="text-slate-600">
-            Fresh homemade pickles and snacks
-          </p>
+          <p className="text-slate-600">Fresh homemade pickles and snacks</p>
         </div>
 
         <div className="flex gap-4 mb-8 overflow-x-auto pb-2">
@@ -92,6 +111,12 @@ export function CatalogPage() {
             </button>
           ))}
         </div>
+
+        {error && (
+          <div className="mb-6 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-red-700">
+            {error}
+          </div>
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filtered.map((product) => (
@@ -118,7 +143,7 @@ export function CatalogPage() {
 
                 <div className="flex items-center justify-between mb-4">
                   <span className="text-2xl font-bold text-orange-600">
-                    ₹{product.price}
+                    Rs. {product.price}
                   </span>
 
                   <span className="text-xs bg-green-100 text-green-700 px-3 py-1 rounded-full">
@@ -131,12 +156,12 @@ export function CatalogPage() {
                     type="number"
                     min="1"
                     value={quantities[product.id] || 1}
-                    onChange={(e) =>
+                    onChange={(event) =>
                       setQuantities((prev) => ({
                         ...prev,
                         [product.id]: Math.max(
                           1,
-                          parseInt(e.target.value) || 1
+                          parseInt(event.target.value, 10) || 1
                         ),
                       }))
                     }

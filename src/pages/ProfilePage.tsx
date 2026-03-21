@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { User as UserIcon, Save } from 'lucide-react';
 
@@ -13,6 +13,16 @@ export function ProfilePage() {
   });
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
+
+  useEffect(() => {
+    setFormData({
+      full_name: user?.full_name || '',
+      phone: user?.phone || '',
+      address: user?.address || '',
+      city: user?.city || '',
+      pincode: user?.pincode || '',
+    });
+  }, [user]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
@@ -30,7 +40,7 @@ export function ProfilePage() {
       address: formData.address,
       city: formData.city,
       pincode: formData.pincode,
-    } as any);
+    });
 
     setLoading(false);
     if (!error) {

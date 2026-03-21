@@ -1,9 +1,12 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import { Session } from '@supabase/supabase-js';
-import { supabase, User } from '../lib/supabase';
+﻿import React, { createContext, useContext, useEffect, useState } from 'react';
+import { AuthSession, User } from '../lib/models';
+
+type LocalAuthUser = User & {
+  password: string;
+};
 
 type AuthContextType = {
-  session: Session | null;
+  session: AuthSession | null;
   user: User | null;
   loading: boolean;
   signUp: (email: string, password: string, fullName: string) => Promise<{ error: string | null }>;
@@ -14,110 +17,160 @@ type AuthContextType = {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+const LOCAL_USERS_KEY = 'homemade-auth-users';
+const LOCAL_SESSION_KEY = 'homemade-auth-session';
+
+function readLocalUsers(): LocalAuthUser[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_USERS_KEY);
+    if (!raw) {
+      return [];
+    }
+
+    const parsed = JSON.parse(raw) as LocalAuthUser[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalUsers(users: LocalAuthUser[]) {
+  localStorage.setItem(LOCAL_USERS_KEY, JSON.stringify(users));
+}
+
+function writeLocalSession(userId: string) {
+  localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify({ userId }));
+}
+
+function clearLocalSession() {
+  localStorage.removeItem(LOCAL_SESSION_KEY);
+}
+
+function toPublicUser(user: LocalAuthUser): User {
+  const { password, ...publicUser } = user;
+  void password;
+  return publicUser;
+}
+
+function createLocalSession(user: LocalAuthUser): AuthSession {
+  return {
+    user: {
+      id: user.id,
+      email: user.email,
+      user_metadata: {
+        full_name: user.full_name,
+      },
+    },
+  };
+}
+
+function readLocalSessionUser(): LocalAuthUser | null {
+  try {
+    const raw = localStorage.getItem(LOCAL_SESSION_KEY);
+    if (!raw) {
+      return null;
+    }
+
+    const { userId } = JSON.parse(raw) as { userId?: string };
+    if (!userId) {
+      return null;
+    }
+
+    return readLocalUsers().find((user) => user.id === userId) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [session, setSession] = useState<Session | null>(null);
+  const [session, setSession] = useState<AuthSession | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      if (session?.user) {
-        fetchUserProfile(session.user.id);
-      } else {
-        setLoading(false);
-      }
-    });
+    const localUser = readLocalSessionUser();
 
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session);
-      if (session?.user) {
-        fetchUserProfile(session.user.id);
-      } else {
-        setUser(null);
-        setLoading(false);
-      }
-    });
+    if (localUser) {
+      setSession(createLocalSession(localUser));
+      setUser(toPublicUser(localUser));
+    }
 
-    return () => subscription?.unsubscribe();
+    setLoading(false);
   }, []);
 
-  async function fetchUserProfile(userId: string) {
-    try {
-      const { data, error } = await supabase
-        .from('users')
-        .select('*')
-        .eq('id', userId)
-        .maybeSingle();
-
-      if (error) throw error;
-      setUser(data);
-    } catch (error) {
-      console.error('Error fetching user profile:', error);
-    } finally {
-      setLoading(false);
-    }
-  }
-
   async function signUp(email: string, password: string, fullName: string) {
-    try {
-      const { data: authData, error: signUpError } = await supabase.auth.signUp({
-        email,
-        password,
-      });
+    const users = readLocalUsers();
+    const existingUser = users.find(
+      (localUser) => localUser.email.toLowerCase() === email.toLowerCase()
+    );
 
-      if (signUpError) throw signUpError;
-
-      if (authData.user) {
-        const { error: profileError } = await supabase.from('users').insert({
-          id: authData.user.id,
-          email,
-          full_name: fullName,
-          city: 'Default City',
-        });
-
-        if (profileError) throw profileError;
-      }
-
-      return { error: null };
-    } catch (error) {
-      return { error: (error as Error).message };
+    if (existingUser) {
+      return { error: 'An account with this email already exists.' };
     }
+
+    const newUser: LocalAuthUser = {
+      id: crypto.randomUUID(),
+      email,
+      password,
+      full_name: fullName,
+      phone: null,
+      address: null,
+      city: 'Default City',
+      pincode: null,
+      created_at: new Date().toISOString(),
+    };
+
+    writeLocalUsers([...users, newUser]);
+    return { error: null };
   }
 
   async function signIn(email: string, password: string) {
-    try {
-      const { error } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-      });
+    const localUser = readLocalUsers().find(
+      (candidate) =>
+        candidate.email.toLowerCase() === email.toLowerCase() &&
+        candidate.password === password
+    );
 
-      if (error) throw error;
-      return { error: null };
-    } catch (error) {
-      return { error: (error as Error).message };
+    if (!localUser) {
+      return { error: 'Invalid email or password.' };
     }
+
+    writeLocalSession(localUser.id);
+    setSession(createLocalSession(localUser));
+    setUser(toPublicUser(localUser));
+    return { error: null };
   }
 
   async function signOut() {
-    await supabase.auth.signOut();
+    clearLocalSession();
+    setSession(null);
     setUser(null);
   }
 
   async function updateProfile(profile: Partial<User>) {
     try {
-      if (!session?.user.id) throw new Error('No user session');
+      if (!session?.user.id) {
+        throw new Error('No user session');
+      }
 
-      const { error } = await supabase
-        .from('users')
-        .update(profile)
-        .eq('id', session.user.id);
+      const users = readLocalUsers();
+      const nextUsers = users.map((existingUser) =>
+        existingUser.id === session.user.id
+          ? { ...existingUser, ...profile }
+          : existingUser
+      );
 
-      if (error) throw error;
+      writeLocalUsers(nextUsers);
 
-      setUser((prev) => (prev ? { ...prev, ...profile } : null));
+      const updatedLocalUser = nextUsers.find(
+        (existingUser) => existingUser.id === session.user.id
+      );
+
+      if (updatedLocalUser) {
+        setUser(toPublicUser(updatedLocalUser));
+        setSession(createLocalSession(updatedLocalUser));
+      }
+
       return { error: null };
     } catch (error) {
       return { error: (error as Error).message };

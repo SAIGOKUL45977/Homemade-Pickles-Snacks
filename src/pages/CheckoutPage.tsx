@@ -1,7 +1,9 @@
-import React, { useState, useEffect } from "react";
-import { useCart } from "../contexts/CartContext";
-import { useAuth } from "../contexts/AuthContext";
+﻿import React, { useEffect, useState } from "react";
 import { ArrowLeft, CheckCircle } from "lucide-react";
+import { useAuth } from "../contexts/AuthContext";
+import { useCart } from "../contexts/CartContext";
+
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:5000";
 
 export function CheckoutPage({
   onBack,
@@ -39,15 +41,15 @@ export function CheckoutPage({
     }
   }, [session]);
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     setFormData((prev) => ({
       ...prev,
-      [e.target.name]: e.target.value,
+      [event.target.name]: event.target.value,
     }));
   };
 
-  const handlePlaceOrder = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handlePlaceOrder = async (event: React.FormEvent) => {
+    event.preventDefault();
 
     if (!selectedSlot) {
       setError("Please select a delivery slot");
@@ -58,7 +60,7 @@ export function CheckoutPage({
     setError("");
 
     try {
-      const response = await fetch("http://127.0.0.1:5000/create-order", {
+      const response = await fetch(`${API_BASE_URL}/create-order`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -74,12 +76,19 @@ export function CheckoutPage({
 
       const data = await response.json();
 
+      if (!response.ok) {
+        throw new Error(data.message || "Failed to place order");
+      }
+
       setOrderNumber(data.orderNumber || `ORD-${Date.now()}`);
       setOrderPlaced(true);
-
       clearCart();
-    } catch (err) {
-      setError("Failed to place order");
+    } catch (placeOrderError) {
+      setError(
+        placeOrderError instanceof Error
+          ? placeOrderError.message
+          : "Failed to place order"
+      );
     } finally {
       setLoading(false);
     }
@@ -135,7 +144,6 @@ export function CheckoutPage({
         </button>
 
         <div className="grid md:grid-cols-2 gap-8">
-          {/* DELIVERY FORM */}
           <div className="bg-white p-8 rounded-xl shadow">
             <h2 className="text-2xl font-bold mb-6">Delivery Details</h2>
 
@@ -193,7 +201,7 @@ export function CheckoutPage({
 
               <select
                 value={selectedSlot}
-                onChange={(e) => setSelectedSlot(e.target.value)}
+                onChange={(event) => setSelectedSlot(event.target.value)}
                 className="w-full border border-slate-300 rounded-lg px-4 py-3"
                 required
               >
@@ -207,7 +215,7 @@ export function CheckoutPage({
               <textarea
                 placeholder="Special Instructions"
                 value={instructions}
-                onChange={(e) => setInstructions(e.target.value)}
+                onChange={(event) => setInstructions(event.target.value)}
                 className="w-full border border-slate-300 rounded-lg px-4 py-3"
               />
 
@@ -216,38 +224,34 @@ export function CheckoutPage({
               <button
                 type="submit"
                 disabled={loading}
-                className="bg-orange-500 hover:bg-orange-600 text-white w-full py-3 rounded-lg font-semibold transition"
+                className="bg-orange-500 hover:bg-orange-600 text-white w-full py-3 rounded-lg font-semibold transition disabled:opacity-50"
               >
                 {loading ? "Placing Order..." : "Place Order"}
               </button>
             </form>
           </div>
 
-          {/* ORDER SUMMARY */}
           <div className="bg-white p-8 rounded-xl shadow">
             <h2 className="text-2xl font-bold mb-6">Order Summary</h2>
 
             <div className="space-y-4">
-              {items.map((item: any, index: number) => {
-                const price = item.price || item.product?.price || 0;
+              {items.map((item, index) => {
+                const price = item.product.price;
 
                 return (
-                  <div
-                    key={index}
-                    className="flex justify-between border-b pb-2"
-                  >
+                  <div key={index} className="flex justify-between border-b pb-2">
                     <span>
-                      {item.product?.name || "Product"} × {item.quantity}
+                      {item.product.name} x {item.quantity}
                     </span>
 
-                    <span>₹{(price * item.quantity).toFixed(2)}</span>
+                    <span>Rs. {(price * item.quantity).toFixed(2)}</span>
                   </div>
                 );
               })}
 
               <div className="border-t pt-4 flex justify-between text-lg font-bold">
                 <span>Total</span>
-                <span>₹{total.toFixed(2)}</span>
+                <span>Rs. {total.toFixed(2)}</span>
               </div>
             </div>
           </div>
